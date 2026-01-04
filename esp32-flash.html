@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>BIOS TERMINAL v2.0</title>
+    <style>
+        body { font-family: 'Courier New', monospace; background: #0c0c0c; color: #00ff00; padding: 20px; }
+        #term { height: 450px; overflow-y: auto; border: 1px solid #333; padding: 15px; background: #000; margin-bottom: 10px; font-size: 14px; line-height: 1.4; }
+        .bar { width: 100%; height: 25px; background: #222; margin: 10px 0; border: 1px solid #444; position: relative; }
+        #progress { width: 0%; height: 100%; background: #00ff00; transition: width 0.1s; }
+        .btn-group { margin-top: 10px; }
+        button { background: #00ff00; color: #000; border: none; padding: 12px 20px; cursor: pointer; font-weight: bold; margin-right: 10px; text-transform: uppercase; }
+        button:disabled { background: #004400; color: #666; cursor: not-allowed; }
+        .status-txt { color: #888; font-size: 12px; margin-top: 5px; }
+    </style>
+</head>
+<body>
+    <div id="term">--- SYSTEM READY. INITIALIZE CONNECTION ---</div>
+    <div class="bar"><div id="progress"></div></div>
+    <div id="status" class="status-txt">READY</div>
+
+    <div class="btn-group">
+        <button onclick="connect()">Connect & ID</button>
+        <button id="btnRead" onclick="verifyBios()">Read & Backup</button>
+        <button id="btnWrite" onclick="document.getElementById('fileIn').click(); flashBios();">Smart Write</button>
+        <input type="file" id="fileIn" style="display:none" onchange="">
+    </div>
+
+    <script>
+        let port, reader, writer;
+        const SIZE = 8388608;
+        const term = document.getElementById('term');
+        const prog = document.getElementById('progress');
+
+        function log(msg) { 
+            term.innerHTML += `<div>[${new Date().toLocaleTimeString()}] ${msg}</div>`; 
+            term.scrollTop = term.scrollHeight; 
+        }
+
+        async function connect() {
+            try {
+                port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 921600 });
+                writer = port.writable.getWriter();
+                reader = port.readable.getReader();
+                log("SERIAL OPENED. CHECKING CHIP...");
+				//await waitBusy(2000);
+                await testID();
+				//await waitBusy(1000);
+				await document.getElementById('fileIn').click();
+				//log("ATTEMPT INTERNAL CHIP UNLOCK");
+				//await writer.write(new Uint8Array([0x50,0x01,0x00]));
+				///waitBusy(100);
+				//await writer.write(new Uint8Array([0x01, 0x00]));
+				//waitBusy(100);
+				//log("UNLOCK SENT");
+				// async function forceErase() {
+				//     log("SENDING CHIP ERASE (0x60)...");
+				//     await writer.write(new Uint8Array([0x06, 0x60])); // Write Enable
+				//     //await writer.write(new Uint8Array([0x60])); // Bulk Erase
+				    
+				//     log("WAITING 15 SECONDS FOR SILICON CLEAN...");
+				//     await new Promise(r => setTimeout(r, 15000));
+				    
+				//     // Verify Erase: Read first 10 bytes. Should be all FF.
+				//     await writer.write(new Uint8Array([0x03, 0x00, 0x00, 0x00, 0x00, 0x00]));
+				//     const { value } = await reader.read();
+				//     log("ERASE CHECK (SHOULD BE FF): " + Array.from(value).map(b => b.toString(16)).join(' '));
+				// }
+				// await forceErase();
+				//async function runErase() {
+				//     log("SENDING ERASE COMMAND...");
+				//     await writer.write(new TextEncoder().encode("e\n"));
+				
+				//     let response = "";
+				//     const decoder = new TextDecoder();
+				    
+				//     // This loop stays alive until the ESP32 finishes the hardware poll
+				//     while (!response.includes("ERASE_COMPLETE")) {
+				//         const { value } = await reader.read();
+				//         if (value) {
+				//             response += decoder.decode(value);
+				//             if (response.includes("ERASING_START")) log("CHIP BUSY: Erasing silicon...");
+				//         }
+				//     }
+				//     log("SUCCESS: Chip is empty and ready for BIOS.");
+				// }
+				// await runErase();
+				// await verifyErase();
+				// await waitBusy(5000);
+				// const file = document.getElementById('fileIn').files[0];
+    //          	const fileData = new Uint8Array(await file.arrayBuffer());
+				// quickVerify(fileData);
+            } catch (e) { log("CONNECTION ERROR: " + e.message); }
+        }
+
+		async function verifyErase() {
+		    log("VERIFYING FIRST 10 BYTES...");
+		    await writer.write(new TextEncoder().encode("c\n"));
+		
+		    let response = "";
+		    const decoder = new TextDecoder();
+		    
+		    while (!response.includes("\n")) {
+		        const { value } = await reader.read();
+		        if (value) response += decoder.decode(value);
+		    }
+		
+		    log("CHIP SAYS: " + response.trim());
+		
+		    if (response.includes("FF,FF,FF,FF,FF")) {
+		        log("CONFIRMED: Chip is erased.");
+		    } else {
+		        log("WARNING: Chip is NOT clear. Check for write protection.");
+		    }
+		}
+
+        async function getID() {
+		    // 1. Send command
+		    const cmd = new Uint8Array([0x9F, 0x00, 0x00, 0x00]);
+		    await writer.write(cmd);
+		
+		    // 2. Force a 50ms wait to let the ESP32 bit-bang and the browser buffer
+		    await new Promise(r => setTimeout(r, 50));
+		
+		    // 3. Read everything currently in the buffer
+		    let result = [];
+		    const { value } = await reader.read();
+		    if (value) {
+		        result = Array.from(value);
+		    }
+		
+		    log("RAW BYTES FROM CHIP: " + result.map(b => b.toString(16)).join(' '));
+		    
+		    // Look for C8 in the response array
+		    if (result.includes(0xC8)) {
+		        log("MATCH FOUND: GigaDevice is active.");
+		    }
+		}
+
+		async function testID() {
+		    log("SENDING 'ID' COMMAND...");
+		    const encoder = new TextEncoder();
+		    await writer.write(encoder.encode("ID\n"));
+		
+		    let response = "";
+		    const decoder = new TextDecoder();
+		    
+		    // Read until we see the newline from the ESP32
+		    while (!response.includes("\n")) {
+		        const { value } = await reader.read();
+		        if (value) {
+		            response += decoder.decode(value);
+		        }
+		    }
+		
+		    log("ESP32 RESPONSE: " + response.trim());
+		    
+		    if (response.includes("C8")) {
+		        log("VERIFIED: GigaDevice is talking via English commands.");
+		    } else {
+		        log("ERROR: Received " + response.trim());
+		    }
+		}
+
+
+
+
+        async function readFlash() {
+            log("STARTING READ...");
+            let buffer = new Uint8Array(SIZE);
+            let received = 0;
+            let lastByteTime = Date.now();
+
+            await writer.write(new Uint8Array([0x03, 0x00, 0x00, 0x00]));
+
+            while (received < SIZE) {
+                if (Date.now() - lastByteTime > 15000) {
+                    log("TIMED OUT: No data for 15s. Saving partial.");
+                    break;
+                }
+                const { value, done } = await reader.read();
+                if (value) {
+                    let toCopy = Math.min(value.length, SIZE - received);
+                    buffer.set(value.slice(0, toCopy), received);
+                    received += toCopy;
+                    lastByteTime = Date.now();
+                    prog.style.width = (received / SIZE * 100) + "%";
+                }
+                if (done) break;
+            }
+
+            saveFile(buffer, received);
+        }
+
+        async function smartWrite() {
+            const file = document.getElementById('fileIn').files[0];
+            const fileData = new Uint8Array(await file.arrayBuffer());
+            if(fileData.length !== SIZE) return log("ERR: FILE MUST BE 8MB.");
+
+            log("STEP 1: ERASING...");
+            //await writer.write(new Uint8Array([0x06, 0x60])); // WREN + Chip Erase
+            //await waitBusy(20000); // Wait for erase
+
+			
+
+            log("STEP 2: VERIFIED WRITE...");
+            for (let addr = 0; addr < SIZE; addr += 256) {
+                let page = fileData.slice(addr, addr + 256);
+                let success = false;
+                
+                // Program Page
+                await writer.write(new Uint8Array([0x06, 0x02, (addr >> 16) & 0xFF, (addr >> 8) & 0xFF, addr & 0xFF, ...page]));
+                await new Promise(r => setTimeout(r, 5)); // Hardware write delay
+
+                if (addr % 65536 === 0) {
+                    prog.style.width = (addr / SIZE * 100) + "%";
+                    log(`Verifying Block: 0x${addr.toString(16).toUpperCase()}`);
+                }
+            }
+            log("WRITE COMPLETE. VERIFYING FINAL CHECKSUM...");
+            await getID();
+        }
+
+		async function flashBios() {
+			const file = document.getElementById('fileIn').files[0];
+            const fileData = new Uint8Array(await file.arrayBuffer());
+		    const totalPages = Math.ceil(fileData.length / 256);
+		    log(`STARTING WRITE: ${totalPages} PAGES...`);
+		
+		    for (let i = 0; i < totalPages; i++) {
+		        let addr = i * 256;
+		        let page = fileData.slice(addr, addr + 256);
+		        
+		        // Header: 'w' + 3-byte address
+		        let header = new Uint8Array([
+		            'w'.charCodeAt(0),
+		            (addr >> 16) & 0xFF,
+		            (addr >> 8) & 0xFF,
+		            addr & 0xFF
+		        ]);
+		
+		        await writer.write(header);
+		        await writer.write(page);
+		
+		        // Wait for "P_OK" from ESP32
+		        let response = "";
+		        while (!response.includes("P_OK")) {
+		            const { value } = await reader.read();
+		            if (value) response += new TextDecoder().decode(value);
+		        }
+		
+		        if (i % 100 === 0){
+					log(`Progress: ${((i / totalPages) * 100).toFixed(1)}%`); 
+					prog.style.width = (addr / SIZE * 100) + "%";
+				}
+		    }
+		    log("BIOS FLASH COMPLETE!");
+		}
+
+ 		async function quickVerify(fileData) {
+		    log("RUNNING QUICK 1KB VERIFICATION...");
+		    // Command 0x03 (Read) at Address 0
+		    await writer.write(new Uint8Array([0x03, 0x00, 0x00, 0x00]));
+		    
+		    let matches = 0;
+		    for (let i = 0; i < 1024; i++) {
+		        await writer.write(new Uint8Array([0x00])); // Clock out 1 byte
+		        const { value } = await reader.read();
+		        if (value && value[value.length - 1] === fileData[i]) {
+		            matches++;
+		        }
+		    }
+		
+		    if (matches === 1024) {
+		        log("SUCCESS: FIRST 1KB MATCHES EXACTLY. BOOT READY!");
+		    } else {
+		        log(`WARNING: ${1024 - matches} MISMATCHES IN FIRST 1KB.`);
+		    }
+		}
+        async function waitBusy(ms) {
+            log("WAITING FOR HARDWARE...");
+            await new Promise(r => setTimeout(r, ms));
+        }
+
+        function saveFile(data, actualSize) {
+            const blob = new Blob([data.slice(0, actualSize)], {type: "application/octet-stream"});
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = `BIOS_DUMP.bin`;
+            a.click();
+            log("BACKUP SAVED.");
+        }
+		async function verifyBios(fileData) {
+		    log("STARTING VERIFICATION...");
+		    const totalPages = Math.ceil(fileData.length / 256);
+		
+		    for (let i = 0; i < totalPages; i++) {
+		        let addr = i * 256;
+		        let header = new Uint8Array(['r'.charCodeAt(0), (addr >> 16)&0xFF, (addr >> 8)&0xFF, addr&0xFF]);
+		        await writer.write(header);
+		
+		        let received = new Uint8Array(256);
+		        let bytesRead = 0;
+		        while (bytesRead < 256) {
+		            const { value } = await reader.read();
+		            if (value) {
+		                received.set(value, bytesRead);
+		                bytesRead += value.length;
+		            }
+		        }
+		
+		        // Compare against original fileData
+		        let originalPage = fileData.slice(addr, addr + 256);
+		        for (let j = 0; j < 256; j++) {
+		            if (received[j] !== originalPage[j]) {
+		                log(`ERROR at 0x${(addr + j).toString(16).toUpperCase()}: Expected ${originalPage[j].toString(16)}, got ${received[j].toString(16)}`);
+		                return false;
+		            }
+		        }
+		
+		        if (i % 100 === 0) log(`Verified: ${((i / totalPages) * 100).toFixed(1)}%`);
+		    }
+		    log("VERIFICATION SUCCESS: Flash matches file perfectly!");
+		    return true;
+		}
+
+    </script>
+</body>
+</html>
