@@ -43,99 +43,12 @@
                 writer = port.writable.getWriter();
                 reader = port.readable.getReader();
                 log("SERIAL OPENED. CHECKING CHIP...");
-				//await waitBusy(2000);
                 await testID();
-				//await waitBusy(1000);
 				await document.getElementById('fileIn').click();
-				//log("ATTEMPT INTERNAL CHIP UNLOCK");
-				//await writer.write(new Uint8Array([0x50,0x01,0x00]));
-				///waitBusy(100);
-				//await writer.write(new Uint8Array([0x01, 0x00]));
-				//waitBusy(100);
-				//log("UNLOCK SENT");
-				// async function forceErase() {
-				//     log("SENDING CHIP ERASE (0x60)...");
-				//     await writer.write(new Uint8Array([0x06, 0x60])); // Write Enable
-				//     //await writer.write(new Uint8Array([0x60])); // Bulk Erase
-				    
-				//     log("WAITING 15 SECONDS FOR SILICON CLEAN...");
-				//     await new Promise(r => setTimeout(r, 15000));
-				    
-				//     // Verify Erase: Read first 10 bytes. Should be all FF.
-				//     await writer.write(new Uint8Array([0x03, 0x00, 0x00, 0x00, 0x00, 0x00]));
-				//     const { value } = await reader.read();
-				//     log("ERASE CHECK (SHOULD BE FF): " + Array.from(value).map(b => b.toString(16)).join(' '));
-				// }
-				// await forceErase();
-				//async function runErase() {
-				//     log("SENDING ERASE COMMAND...");
-				//     await writer.write(new TextEncoder().encode("e\n"));
-				
-				//     let response = "";
-				//     const decoder = new TextDecoder();
-				    
-				//     // This loop stays alive until the ESP32 finishes the hardware poll
-				//     while (!response.includes("ERASE_COMPLETE")) {
-				//         const { value } = await reader.read();
-				//         if (value) {
-				//             response += decoder.decode(value);
-				//             if (response.includes("ERASING_START")) log("CHIP BUSY: Erasing silicon...");
-				//         }
-				//     }
-				//     log("SUCCESS: Chip is empty and ready for BIOS.");
-				// }
-				// await runErase();
-				// await verifyErase();
-				// await waitBusy(5000);
-				// const file = document.getElementById('fileIn').files[0];
-    //          	const fileData = new Uint8Array(await file.arrayBuffer());
-				// quickVerify(fileData);
-            } catch (e) { log("CONNECTION ERROR: " + e.message); }
+            } catch (e) { 
+				log("CONNECTION ERROR: " + e.message); 
+			}
         }
-
-		async function verifyErase() {
-		    log("VERIFYING FIRST 10 BYTES...");
-		    await writer.write(new TextEncoder().encode("c\n"));
-		
-		    let response = "";
-		    const decoder = new TextDecoder();
-		    
-		    while (!response.includes("\n")) {
-		        const { value } = await reader.read();
-		        if (value) response += decoder.decode(value);
-		    }
-		
-		    log("CHIP SAYS: " + response.trim());
-		
-		    if (response.includes("FF,FF,FF,FF,FF")) {
-		        log("CONFIRMED: Chip is erased.");
-		    } else {
-		        log("WARNING: Chip is NOT clear. Check for write protection.");
-		    }
-		}
-
-        async function getID() {
-		    // 1. Send command
-		    const cmd = new Uint8Array([0x9F, 0x00, 0x00, 0x00]);
-		    await writer.write(cmd);
-		
-		    // 2. Force a 50ms wait to let the ESP32 bit-bang and the browser buffer
-		    await new Promise(r => setTimeout(r, 50));
-		
-		    // 3. Read everything currently in the buffer
-		    let result = [];
-		    const { value } = await reader.read();
-		    if (value) {
-		        result = Array.from(value);
-		    }
-		
-		    log("RAW BYTES FROM CHIP: " + result.map(b => b.toString(16)).join(' '));
-		    
-		    // Look for C8 in the response array
-		    if (result.includes(0xC8)) {
-		        log("MATCH FOUND: GigaDevice is active.");
-		    }
-		}
 
 		async function testID() {
 		    log("SENDING 'ID' COMMAND...");
@@ -164,7 +77,6 @@
 
 
 
-
         async function readFlash() {
             log("STARTING READ...");
             let buffer = new Uint8Array(SIZE);
@@ -190,36 +102,7 @@
             }
 
             saveFile(buffer, received);
-        }
-
-        async function smartWrite() {
-            const file = document.getElementById('fileIn').files[0];
-            const fileData = new Uint8Array(await file.arrayBuffer());
-            if(fileData.length !== SIZE) return log("ERR: FILE MUST BE 8MB.");
-
-            log("STEP 1: ERASING...");
-            //await writer.write(new Uint8Array([0x06, 0x60])); // WREN + Chip Erase
-            //await waitBusy(20000); // Wait for erase
-
-			
-
-            log("STEP 2: VERIFIED WRITE...");
-            for (let addr = 0; addr < SIZE; addr += 256) {
-                let page = fileData.slice(addr, addr + 256);
-                let success = false;
-                
-                // Program Page
-                await writer.write(new Uint8Array([0x06, 0x02, (addr >> 16) & 0xFF, (addr >> 8) & 0xFF, addr & 0xFF, ...page]));
-                await new Promise(r => setTimeout(r, 5)); // Hardware write delay
-
-                if (addr % 65536 === 0) {
-                    prog.style.width = (addr / SIZE * 100) + "%";
-                    log(`Verifying Block: 0x${addr.toString(16).toUpperCase()}`);
-                }
-            }
-            log("WRITE COMPLETE. VERIFYING FINAL CHECKSUM...");
-            await getID();
-        }
+		}
 
 		async function flashBios() {
 			const file = document.getElementById('fileIn').files[0];
@@ -257,26 +140,6 @@
 		    log("BIOS FLASH COMPLETE!");
 		}
 
- 		async function quickVerify(fileData) {
-		    log("RUNNING QUICK 1KB VERIFICATION...");
-		    // Command 0x03 (Read) at Address 0
-		    await writer.write(new Uint8Array([0x03, 0x00, 0x00, 0x00]));
-		    
-		    let matches = 0;
-		    for (let i = 0; i < 1024; i++) {
-		        await writer.write(new Uint8Array([0x00])); // Clock out 1 byte
-		        const { value } = await reader.read();
-		        if (value && value[value.length - 1] === fileData[i]) {
-		            matches++;
-		        }
-		    }
-		
-		    if (matches === 1024) {
-		        log("SUCCESS: FIRST 1KB MATCHES EXACTLY. BOOT READY!");
-		    } else {
-		        log(`WARNING: ${1024 - matches} MISMATCHES IN FIRST 1KB.`);
-		    }
-		}
         async function waitBusy(ms) {
             log("WAITING FOR HARDWARE...");
             await new Promise(r => setTimeout(r, ms));
